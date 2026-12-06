@@ -17,6 +17,8 @@ export class RecoveryManager extends EventEmitter {
   private checkpoints = new Map<number, number>();
   // What a replay in flight, or one that failed, still has to start from.
   private owed: Map<number, number> | null = null;
+  // Producers the server answered with a 403: final, so this client never asks for them again.
+  private forbidden = new Set<number>();
   private monitoringSince: number | null = null;
   private lastAttemptAt = 0;
   private consumerQueue: string | null = null;
@@ -98,7 +100,14 @@ export class RecoveryManager extends EventEmitter {
     try {
       const requests: RecoveryRequest[] = [];
       for (const [producerId, after] of this.owed) {
-        requests.push(await this.initiate(producerId, after));
+        if (this.forbidden.has(producerId)) continue;
+        const request = await this.initiate(producerId, after);
+        if (request) requests.push(request);
+      }
+      // Every producer forbidden: no replay was started, so there is none to announce or wait for.
+      if (requests.length === 0) {
+        this.owed = null;
+        return;
       }
       this.emit('recoveryStarted', {
         estimatedMessages: requests.reduce((total, request) => total + request.estimatedMessages, 0),
@@ -127,7 +136,8 @@ export class RecoveryManager extends EventEmitter {
     return this.sport ? `&sport=${encodeURIComponent(this.sport)}` : '';
   }
 
-  private async initiate(producerId: number, after: number): Promise<RecoveryRequest> {
+  // Null where the server forbids the producer with a 403, which is reported here, once.
+  private async initiate(producerId: number, after: number): Promise<RecoveryRequest | null> {
     const params = `after=${encodeURIComponent(new Date(after).toISOString())}`;
     const queue = this.consumerQueue ? `&consumer_queue=${encodeURIComponent(this.consumerQueue)}` : '';
     const url = `${this.apiHost}${this.apiBasePath}/recovery/${producerId}/initiate_request?${params}${queue}${this.sportQuery()}`;
@@ -139,6 +149,17 @@ export class RecoveryManager extends EventEmitter {
         'Content-Type': 'application/json',
       },
     });
+
+    if (response.status === 403) {
+      // The server's last word on this producer. Its reason is the body's `error`, where it gives one.
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      const reason = body?.error ?? `${response.status} ${response.statusText}`;
+      this.forbidden.add(producerId);
+      const err = new Error(`Recovery forbidden for producer ${producerId}: ${reason}`);
+      console.error('[SosSDK:Recovery] Error:', err);
+      this.emit('error', err);
+      return null;
+    }
 
     if (!response.ok) {
       throw new Error(`Recovery request failed: ${response.status} ${response.statusText}`);

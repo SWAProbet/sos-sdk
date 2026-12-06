@@ -217,6 +217,129 @@ describe('RecoveryManager', () => {
 
     assert.ok(calls[0].url.includes(`after=${iso(1_790_000_050_000)}`));
   });
+
+  const FORBIDDEN = { status: 403, body: { error: 'Pre-match recovery not permitted' } };
+
+  it('takes a 403 as the server\'s last word on that producer, and completes the recovery of the other', async () => {
+    const { calls } = stubFetch([
+      { status: 200, body: { requestId: 'live', estimatedMessages: 4 } },
+      FORBIDDEN,
+      { status: 200, body: { status: 'completed' } },
+    ]);
+    const manager = new RecoveryManager('https://api.example', 'key', 30_000, true);
+    const events: string[] = [];
+    manager.on('recoveryStarted', data => events.push(`started:${data.estimatedMessages}`));
+    manager.on('recoveryCompleted', () => events.push('completed'));
+    manager.on('error', err => events.push(err.message));
+    manager.onAlive({ productId: 1, timestamp: 1_790_000_000_000, subscribed: true });
+    manager.onAlive({ productId: 3, timestamp: 1_790_000_007_000, subscribed: true });
+    manager.startMonitoring();
+
+    const recovery = manager.onReconnect();
+    await settle([2_000]);
+    await recovery;
+    assert.deepEqual(events, ['Recovery forbidden for producer 3: Pre-match recovery not permitted', 'started:4', 'completed']);
+
+    // The feed is back and nothing is owed, so the monitor has no recovery to try again.
+    for (let elapsed = 0; elapsed < 60_000; elapsed += 5_000) {
+      manager.onAlive({ productId: 1, timestamp: 1_790_000_100_000 + elapsed, subscribed: true });
+      await settle([5_000]);
+    }
+
+    assert.deepEqual(calls.map(c => c.url), [
+      `https://api.example/sos/recovery/1/initiate_request?after=${iso(1_790_000_000_000)}`,
+      `https://api.example/sos/recovery/3/initiate_request?after=${iso(1_790_000_007_000)}`,
+      'https://api.example/sos/recovery/1/status?request_id=live',
+    ], 'the forbidden producer is not asked again, and the other is not replayed again');
+    assert.equal(events.length, 3, 'the refusal is reported once');
+    manager.stopMonitoring();
+  });
+
+  it('does not ask for a forbidden producer again on a later reconnect', async () => {
+    const { calls } = stubFetch([
+      { status: 200, body: { requestId: 'first', estimatedMessages: 0 } },
+      FORBIDDEN,
+      { status: 200, body: { status: 'completed' } },
+      { status: 200, body: { requestId: 'second', estimatedMessages: 0 } },
+    ]);
+    const manager = new RecoveryManager('https://api.example', 'key', 30_000, true);
+    const errors: string[] = [];
+    manager.on('error', err => errors.push(err.message));
+    manager.onAlive({ productId: 1, timestamp: 1_790_000_000_000, subscribed: true });
+    manager.onAlive({ productId: 3, timestamp: 1_790_000_007_000, subscribed: true });
+
+    const first = manager.onReconnect();
+    await settle([2_000]);
+    await first;
+
+    // Both heartbeats arrive on the one routing key, so the forbidden producer is still heard from.
+    manager.onAlive({ productId: 1, timestamp: 1_790_000_060_000, subscribed: true });
+    manager.onAlive({ productId: 3, timestamp: 1_790_000_067_000, subscribed: true });
+    const second = manager.onReconnect();
+    await settle([2_000]);
+    await second;
+
+    assert.deepEqual(calls.slice(3).map(c => c.url), [
+      `https://api.example/sos/recovery/1/initiate_request?after=${iso(1_790_000_060_000)}`,
+      'https://api.example/sos/recovery/1/status?request_id=second',
+    ]);
+    assert.deepEqual(errors, ['Recovery forbidden for producer 3: Pre-match recovery not permitted'], 'the refusal is reported once');
+  });
+
+  it('starts no recovery when the server forbids every producer, and asks none of them again', async () => {
+    const noFeed = { status: 403, body: { error: 'No permitted feed' } };
+    const { calls } = stubFetch([noFeed, noFeed]);
+    const manager = new RecoveryManager('https://api.example', 'key', 30_000, true);
+    const events: string[] = [];
+    manager.on('recoveryStarted', () => events.push('started'));
+    manager.on('recoveryCompleted', () => events.push('completed'));
+    manager.on('error', err => events.push(err.message));
+    manager.onAlive({ productId: 1, timestamp: 1_790_000_000_000, subscribed: true });
+    manager.onAlive({ productId: 3, timestamp: 1_790_000_007_000, subscribed: true });
+    manager.startMonitoring();
+
+    await manager.onReconnect();
+    // A silent feed, which triggers a recovery where there is one to ask for, then a reconnect.
+    await settle([35_000, 35_000]);
+    await manager.onReconnect();
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(events, ['Recovery forbidden for producer 1: No permitted feed', 'Recovery forbidden for producer 3: No permitted feed']);
+    manager.stopMonitoring();
+  });
+
+  it('still retries a request the server fails with a 500, asking every producer again', async () => {
+    const { calls } = stubFetch([
+      { status: 200, body: { requestId: 'live', estimatedMessages: 4 } },
+      { status: 500, body: { error: 'Internal Server Error' } },
+      { status: 200, body: { requestId: 'live-again', estimatedMessages: 4 } },
+      { status: 200, body: { requestId: 'pre', estimatedMessages: 1 } },
+    ]);
+    const manager = new RecoveryManager('https://api.example', 'key', 30_000, true);
+    const events: string[] = [];
+    manager.on('error', err => events.push(err.message));
+    manager.on('recoveryCompleted', () => events.push('completed'));
+    manager.onAlive({ productId: 1, timestamp: 1_790_000_000_000, subscribed: true });
+    manager.onAlive({ productId: 3, timestamp: 1_790_000_007_000, subscribed: true });
+    manager.startMonitoring();
+
+    await manager.onReconnect();
+    assert.deepEqual(events, ['Recovery request failed: 500 x']);
+
+    for (let elapsed = 0; elapsed < 30_000; elapsed += 5_000) {
+      manager.onAlive({ productId: 1, timestamp: 1_790_000_100_000 + elapsed, subscribed: true });
+      await settle([5_000]);
+    }
+    await settle([2_000, 2_000]);
+
+    const both = [
+      `https://api.example/sos/recovery/1/initiate_request?after=${iso(1_790_000_000_000)}`,
+      `https://api.example/sos/recovery/3/initiate_request?after=${iso(1_790_000_007_000)}`,
+    ];
+    assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.url), [...both, ...both]);
+    assert.deepEqual(events, ['Recovery request failed: 500 x', 'completed']);
+    manager.stopMonitoring();
+  });
 });
 
 
