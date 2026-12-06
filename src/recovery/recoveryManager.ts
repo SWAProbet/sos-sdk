@@ -151,14 +151,16 @@ export class RecoveryManager extends EventEmitter {
     });
 
     if (response.status === 403) {
-      // The server's last word on this producer. Its reason is the body's `error`, where it gives one.
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      const reason = body?.error ?? `${response.status} ${response.statusText}`;
-      this.forbidden.add(producerId);
-      const err = new Error(`Recovery forbidden for producer ${producerId}: ${reason}`);
-      console.error('[SosSDK:Recovery] Error:', err);
-      this.emit('error', err);
-      return null;
+      // The service's own refusal names its reason in the body's `error`: its last word on this producer.
+      // A 403 with no such body is a gateway's (an address off the allow-list), which can lift: retry it.
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (typeof body?.error === 'string' && body.error !== '') {
+        this.forbidden.add(producerId);
+        const err = new Error(`Recovery forbidden for producer ${producerId}: ${body.error}`);
+        console.error('[SosSDK:Recovery] Error:', err);
+        this.emit('error', err);
+        return null;
+      }
     }
 
     if (!response.ok) {

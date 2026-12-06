@@ -340,6 +340,33 @@ describe('RecoveryManager', () => {
     assert.deepEqual(events, ['Recovery request failed: 500 x', 'completed']);
     manager.stopMonitoring();
   });
+
+  it('retries a 403 that carries no reason from the service: a gateway refused it, and that can lift', async () => {
+    const { calls } = stubFetch([
+      { status: 403, body: null },
+      { status: 200, body: { requestId: 'live', estimatedMessages: 4 } },
+    ]);
+    const manager = new RecoveryManager('https://api.example', 'key', 30_000, true);
+    const events: string[] = [];
+    manager.on('error', err => events.push(err.message));
+    manager.on('recoveryCompleted', () => events.push('completed'));
+    manager.onAlive({ productId: 1, timestamp: 1_790_000_000_000, subscribed: true });
+    manager.startMonitoring();
+
+    await manager.onReconnect();
+    assert.deepEqual(events, ['Recovery request failed: 403 x']);
+
+    for (let elapsed = 0; elapsed < 30_000; elapsed += 5_000) {
+      manager.onAlive({ productId: 1, timestamp: 1_790_000_100_000 + elapsed, subscribed: true });
+      await settle([5_000]);
+    }
+    await settle([2_000, 2_000]);
+
+    const request = `https://api.example/sos/recovery/1/initiate_request?after=${iso(1_790_000_000_000)}`;
+    assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.url), [request, request]);
+    assert.deepEqual(events, ['Recovery request failed: 403 x', 'completed']);
+    manager.stopMonitoring();
+  });
 });
 
 
