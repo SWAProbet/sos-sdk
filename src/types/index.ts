@@ -106,7 +106,7 @@ export interface EventAction {
   /** Who did it; absent where neither competitor did, as at the bell. */
   competitor?: Side;
   round?: number;
-  /** Time gone in the round, as m:ss. */
+  /** Time gone in the round, as mm:ss, as on an odds change. */
   matchTime?: string;
   /** Whether a strike or a punch landed. */
   outcome?: 'landed' | 'missed';

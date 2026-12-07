@@ -8,11 +8,11 @@ import { detectMessageType, parseSosXml } from '../../src/xml/parser';
 
 const ACTION = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <event_action product="2" event_id="match:76234538" timestamp="1794108109112" sequence="214">
-  <action id="1187" change="new" type="strike" competitor="home" target="head" outcome="landed" significant="true" position="distance" round="3" match_time="1:29"/>
+  <action id="1187" change="new" type="strike" competitor="home" target="head" outcome="landed" significant="true" position="distance" round="3" match_time="01:29"/>
 </event_action>`;
 const TOTALS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <event_statistics product="2" event_id="match:76234538" timestamp="1794108109145" revision="57" final="false">
-  <clock round="2" match_time="1:29"/>
+  <clock round="2" match_time="01:29"/>
   <totals>
     <stat name="knockdowns" home="1" away="0"/>
     <stat name="significant_strikes_landed" home="42" away="31"/>
@@ -31,14 +31,14 @@ describe('the messages of the stats queue', () => {
     assert.deepEqual(parseSosXml(ACTION), {
       productId: 2, eventId: 'match:76234538', timestamp: 1794108109112, sequence: 214,
       action: {
-        id: '1187', change: 'new', type: 'strike', competitor: 'home', round: 3, matchTime: '1:29', outcome: 'landed', target: 'head',
+        id: '1187', change: 'new', type: 'strike', competitor: 'home', round: 3, matchTime: '01:29', outcome: 'landed', target: 'head',
         technique: undefined, significant: true, position: 'distance', method: undefined, winner: undefined,
       },
     });
   });
 
   it('reads how a fight ended, and an id that is not a number', () => {
-    const end = parseSosXml('<event_action product="2" event_id="swa:boxing:match:12" timestamp="1" sequence="900"><action id="end" change="correction" type="fight_end" winner="away" method="ko" round="3" match_time="2:58"/></event_action>') as EventActionEvent;
+    const end = parseSosXml('<event_action product="2" event_id="swa:boxing:match:12" timestamp="1" sequence="900"><action id="end" change="correction" type="fight_end" winner="away" method="ko" round="3" match_time="02:58"/></event_action>') as EventActionEvent;
     assert.deepEqual([end.action.id, end.action.change, end.action.winner, end.action.method, end.action.competitor], ['end', 'correction', 'away', 'ko', undefined]);
     const punch = parseSosXml('<event_action product="2" event_id="e" timestamp="1" sequence="1"><action id="124108-7-2" change="deleted" type="punch" technique="jab" outcome="missed"/></event_action>') as EventActionEvent;
     assert.deepEqual([punch.action.id, punch.action.change, punch.action.technique, punch.action.significant], ['124108-7-2', 'deleted', 'jab', undefined]);
@@ -47,7 +47,7 @@ describe('the messages of the stats queue', () => {
   it('reads the totals, whole and by round, however few there are', () => {
     assert.equal(detectMessageType(TOTALS), 'event_statistics');
     assert.deepEqual(parseSosXml(TOTALS), {
-      productId: 2, eventId: 'match:76234538', timestamp: 1794108109145, revision: 57, final: false, clock: { round: 2, matchTime: '1:29' },
+      productId: 2, eventId: 'match:76234538', timestamp: 1794108109145, revision: 57, final: false, clock: { round: 2, matchTime: '01:29' },
       totals: { knockdowns: { home: 1, away: 0 }, significant_strikes_landed: { home: 42, away: 31 } },
       rounds: [{ number: 1, stats: { knockdowns: { home: 1, away: 0 } } }, { number: 2, stats: { knockdowns: { home: 0, away: 0 } } }],
     });
