@@ -77,7 +77,74 @@ export interface BetStopEvent {
   marketStatus?: number;
 }
 
-/** This sport's producer heartbeat. Another sport's, as a queue bound to several sports carries, is not emitted. */
+/** The sides of an event: home is its first competitor, as in the fixture and the odds. */
+export type Side = 'home' | 'away';
+
+/**
+ * One thing that happened in an event, or a change to one sent before. Keep actions by `action.id` and
+ * apply what `action.change` says, and a message that comes again (after a recovery) changes nothing.
+ */
+export interface EventActionEvent {
+  productId: number;
+  eventId: string;
+  timestamp: number;
+  /** Counts the actions of this event from 1 without a gap. A number that is missing was not delivered: see `recoverEventStats`. */
+  sequence: number;
+  action: EventAction;
+}
+
+export interface EventAction {
+  /** Names the action. A correction and a deletion carry the id of the action they change. */
+  id: string;
+  /** `new`, `correction` (the action with this id now reads like this) or `deleted` (it no longer counts). */
+  change: 'new' | 'correction' | 'deleted';
+  /**
+   * What happened: `strike`, `takedown_attempt`, `takedown`, `submission_attempt`, `reversal`, `stand_up` and `position` in MMA,
+   * `punch` in boxing, and `knockdown`, `round_start`, `round_end`, `pause` and `fight_end` in both. New types can be added.
+   */
+  type: string;
+  /** Who did it; absent where neither competitor did, as at the bell. */
+  competitor?: Side;
+  round?: number;
+  /** Time gone in the round, as mm:ss, as on an odds change. */
+  matchTime?: string;
+  /** Whether a strike or a punch landed. */
+  outcome?: 'landed' | 'missed';
+  /** `head`, `body` or `leg`. */
+  target?: string;
+  /** `jab` or `power` for a punch; `punch` or `kick` for a strike, where the provider says which. */
+  technique?: string;
+  /** MMA: whether the strike counts as a significant one. */
+  significant?: boolean;
+  /** MMA: where the fighters were: `distance`, `clinch`, `ground`, `guard`, `half_guard`, `side_control`, `back_control` or `mount`. */
+  position?: string;
+  /** `fight_end`: `ko`, `submission`, `decision`, `disqualification`, `draw` or `no_contest`. */
+  method?: string;
+  /** `fight_end`: absent after a draw or a no contest. */
+  winner?: Side;
+}
+
+/** The totals of an event so far, whole and by round. Each replaces the one before it. */
+export interface EventStatisticsEvent {
+  productId: number;
+  eventId: string;
+  timestamp: number;
+  /** Grows with every message of the event: of two, the higher is the later one. */
+  revision: number;
+  /** True once the provider has confirmed the numbers after the event. */
+  final: boolean;
+  clock?: { round?: number; matchTime?: string };
+  totals: Statistics;
+  rounds: Array<{ number: number; stats: Statistics }>;
+}
+
+/** Each statistic by its name (`knockdowns`, `significant_strikes_landed`, `punches_thrown`). New names can be added. */
+export type Statistics = Record<string, { home: number; away: number }>;
+
+/**
+ * This sport's producer heartbeat. Another sport's, as a queue bound to several sports carries, is not emitted.
+ * Product 1 is the live odds, 3 the pre-match ones and 2, for a client with `stats` on, the actions and statistics.
+ */
 export interface AliveEvent {
   productId: number;
   timestamp: number;
@@ -107,6 +174,12 @@ export interface SosClientConfig {
    * Default: an exclusive auto-delete queue per connection.
    */
   queue?: string;
+  /**
+   * Also take the actions and statistics of the sport (`eventAction`, `eventStatistics`): MMA and boxing have them, for the
+   * accounts they are granted to. They are on a queue of their own, so they never hold up the odds: with `queue` set it is
+   * your second durable queue, `{queue}.stats`, and otherwise an exclusive one per connection. Default: false.
+   */
+  stats?: boolean;
   /** How long (ms) before missing alive triggers recovery. Default: 30000. */
   aliveTimeoutMs?: number;
   /** Auto-recover on reconnect. Default: true. */
@@ -145,10 +218,14 @@ export type SosEventMap = {
   fixtureChange: FixtureChangeEvent;
   snapshotComplete: SnapshotCompleteEvent;
   alive: AliveEvent;
+  eventAction: EventActionEvent;
+  eventStatistics: EventStatisticsEvent;
   connected: void;
   disconnected: void;
   recoveryStarted: { estimatedMessages: number };
   recoveryCompleted: void;
+  statsRecoveryStarted: { estimatedMessages: number };
+  statsRecoveryCompleted: void;
   error: Error;
 };
 

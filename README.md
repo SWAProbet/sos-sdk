@@ -85,6 +85,7 @@ new SosClient(config: SosClientConfig)
 | `apiBasePath` | `string` | `/sos` | Path the REST API is mounted at behind `apiHost`, where a gateway changes it |
 | `bindingPatterns` | `string[]` | `['{sport}.live.#', 'system.live.alive.{sport}', 'system.live.alive.-']` | AMQP routing key patterns. Alive is bound per sport, because on a broker shared across sports `system.live.alive.#` lets another sport's heartbeat hide this feed's outage. `system.live.alive.-` is the key older servers publish on. Not applied when `queue` is set. |
 | `queue` | `string` | none | Name of your durable partner queue, `swa.sos.partner.{partnerId}`; the token exchange, `POST {apiBasePath}/auth/token`, returns your `partnerId`. When set, the client consumes that queue by name and declares and binds nothing, because partner credentials can neither declare a named queue nor change its bindings; the server has already bound it to your sports and their heartbeats. Of those heartbeats only `sport`'s counts, so another sport's cannot hide this feed's outage, and recovery covers `sport` alone. Left unset, the client declares an exclusive auto-delete queue for each connection. |
+| `stats` | `boolean` | `false` | Also take the actions and statistics of the sport, from a queue of their own. See [Actions and statistics](#actions-and-statistics) |
 | `aliveTimeoutMs` | `number` | `30000` | Alive timeout before triggering recovery |
 | `autoRecover` | `boolean` | `true` | Automatically recover on reconnect |
 
@@ -96,6 +97,7 @@ new SosClient(config: SosClientConfig)
 - `getFixtures(filters?)`: every fixture the feed holds for the client's sport, as `Fixture[]`. Filters are `date` (YYYY-MM-DD), `status` and `isLiveOdds`. A bare date string is still accepted.
 - `getFixture(eventId)`: one fixture, or `null` when the feed does not hold it.
 - `getEventSummary(eventId)`: the fixture with its result and settlement state, or `null`.
+- `recoverEventStats(eventId)`: with `stats` on, every action of one event again and its current statistics. Resolves to the request id that the closing `snapshotComplete` carries.
 
 #### Events
 
@@ -107,11 +109,14 @@ new SosClient(config: SosClientConfig)
 | `betCancel` | `BetCancelEvent` | Settlement reversed |
 | `fixtureChange` | `FixtureChangeEvent` | Fixture added or changed |
 | `snapshotComplete` | `SnapshotCompleteEvent` | End of a recovery replay |
-| `alive` | `AliveEvent` | Heartbeat of this sport's producer |
+| `alive` | `AliveEvent` | Heartbeat of this sport's producer. `productId` is 1 for the live odds, 3 for the pre-match ones and, with `stats` on, 2 for the actions and statistics |
+| `eventAction` | `EventActionEvent` | With `stats` on: something happened in the event, or an action sent before has changed |
+| `eventStatistics` | `EventStatisticsEvent` | With `stats` on: the totals of the event so far |
 | `connected` | `void` | AMQP connected |
 | `disconnected` | `void` | AMQP disconnected |
 | `recoveryStarted` | `{ estimatedMessages }` | Recovery initiated |
 | `recoveryCompleted` | `void` | Recovery finished |
+| `statsRecoveryStarted`, `statsRecoveryCompleted` | as above | The same for the stats queue, which recovers on its own |
 | `error` | `Error` | Error occurred |
 
 Beyond ids, timestamps, markets and outcomes, the events carry these fields. Each is `undefined` when the message does not have it.
@@ -123,6 +128,31 @@ Beyond ids, timestamps, markets and outcomes, the events carry these fields. Eac
 | `oddsChange` | `sportEventStatus.clock.stopped` | `true` while the clock is not running, `false` while it runs |
 | `betStop` | `marketStatus` | Status applied to the stopped markets: `0`, deactivated |
 | `betCancel` | `markets[].specifiers` | The cancelled line, written as on `oddsChange` and `betSettlement`, so it can be matched to its market |
+
+## Actions and statistics
+
+MMA and boxing also come with what happens in the fight and the numbers it adds up to, for the accounts they are granted to. Set `stats` to take them:
+
+```typescript
+const client = new SosClient({ accessToken, amqpHost, apiHost, sport: 'mma', stats: true });
+
+const actions = new Map<string, EventAction>();
+client.on('eventAction', ({ eventId, sequence, action }) => {
+  if (action.change === 'deleted') actions.delete(action.id);
+  else actions.set(action.id, action);
+});
+
+client.on('eventStatistics', ({ eventId, totals, rounds, final }) => {
+  console.log(eventId, totals.significant_strikes_landed, final ? 'final' : 'so far');
+});
+```
+
+They are delivered as the odds are, but from a queue of their own, so a flurry of strikes never holds up a price. With `queue` set it is your second durable queue, `{queue}.stats`; otherwise the client declares a second exclusive one. An account without them gets an `error` that says so, and its odds go on.
+
+- **`eventAction`** is one action: a strike or a punch, a knockdown, a takedown, the bell, the end of the fight and how it ended. Keep actions by `action.id` and apply `action.change`: `new`, `correction` (the action with this id now reads like this) or `deleted` (it no longer counts). Applied that way, a message that comes a second time changes nothing. `sequence` counts the actions of an event from 1 without a gap; if a number is missing, `recoverEventStats(eventId)` asks for the event again.
+- **`eventStatistics`** is the totals of the event so far, whole and by round. Each replaces the one before it, and `final` is true once the provider has confirmed the numbers after the fight. Take totals from here and not from adding up the actions: they are the provider's own count.
+
+The stats have a heartbeat and a recovery of their own. A client that falls behind on one queue does not replay the other.
 
 ## Recovery
 

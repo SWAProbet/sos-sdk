@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { AmqpConnection } from './amqp/connection';
 import { AmqpConsumer } from './amqp/consumer';
-import { RecoveryManager } from './recovery/recoveryManager';
+import { RecoveryManager, STATS_PRODUCER_ID } from './recovery/recoveryManager';
 import { parseSosXml, detectMessageType } from './xml/parser';
 import {
   EventSummary,
@@ -17,6 +17,8 @@ import {
   FixtureChangeEvent,
   SnapshotCompleteEvent,
   AliveEvent,
+  EventActionEvent,
+  EventStatisticsEvent,
 } from './types';
 
 const DEFAULT_SPORT: SosSport = 'mma';
@@ -33,11 +35,20 @@ export function defaultBindingPatterns(sport: SosSport): string[] {
   return [`${sport}.live.#`, `${ALIVE_KEY_PREFIX}${sport}`, LEGACY_ALIVE_KEY];
 }
 
+// The actions and statistics have a heartbeat of their own, so that their silence and the odds' are told apart.
+const STATS_ALIVE_KEY_PREFIX = 'system.stats.alive.';
+
+// The actions and statistics of one sport, and their heartbeat.
+export function statsBindingPatterns(sport: SosSport): string[] {
+  return [`${sport}.stats.#`, `${STATS_ALIVE_KEY_PREFIX}${sport}`];
+}
+
 // The sport a heartbeat vouches for, read from its routing key. Undefined where the key names
 // none, as the legacy key does, so that such a heartbeat still counts for every sport.
 function aliveSport(routingKey: string): string | undefined {
-  if (!routingKey.startsWith(ALIVE_KEY_PREFIX)) return undefined;
-  const sport = routingKey.slice(ALIVE_KEY_PREFIX.length);
+  const prefix = [ALIVE_KEY_PREFIX, STATS_ALIVE_KEY_PREFIX].find(candidate => routingKey.startsWith(candidate));
+  if (!prefix) return undefined;
+  const sport = routingKey.slice(prefix.length);
   return sport && sport !== '-' ? sport : undefined;
 }
 
@@ -48,6 +59,8 @@ export class SosClient extends EventEmitter {
   private amqpConnection: AmqpConnection;
   private consumer: AmqpConsumer;
   private recoveryManager: RecoveryManager;
+  // The queue of the actions and statistics, with a recovery of its own; null for a client that does not take them.
+  private stats: { consumer: AmqpConsumer; recovery: RecoveryManager; hasConnected: boolean } | null = null;
   private config: ResolvedConfig;
   private hasConnected = false;
 
@@ -66,6 +79,7 @@ export class SosClient extends EventEmitter {
       autoRecover: userConfig.autoRecover ?? true,
       // An empty name, as an unset environment variable gives, means no durable queue.
       queue: userConfig.queue || undefined,
+      stats: userConfig.stats ?? false,
     };
 
     this.amqpConnection = new AmqpConnection(this.config.amqpHost);
@@ -83,6 +97,15 @@ export class SosClient extends EventEmitter {
       this.config.apiBasePath,
       this.config.sport,
     );
+    if (this.config.stats) {
+      this.stats = {
+        consumer: new AmqpConsumer(this.amqpConnection, 'swa.sos', statsBindingPatterns(this.config.sport),
+          this.config.queue && `${this.config.queue}.stats`, true),
+        recovery: new RecoveryManager(this.config.apiHost, this.config.accessToken, this.config.aliveTimeoutMs,
+          this.config.autoRecover, this.config.apiBasePath, this.config.sport, STATS_PRODUCER_ID),
+        hasConnected: false,
+      };
+    }
 
     this.wireEvents();
   }
@@ -99,6 +122,8 @@ export class SosClient extends EventEmitter {
    */
   async disconnect(): Promise<void> {
     this.recoveryManager.stopMonitoring();
+    this.stats?.recovery.stopMonitoring();
+    await this.stats?.consumer.stop();
     await this.consumer.stop();
     await this.amqpConnection.disconnect();
   }
@@ -157,6 +182,21 @@ export class SosClient extends EventEmitter {
     return this.getJson<EventSummary>(`${this.fixturesPath()}/${encodeURIComponent(eventId)}/summary/json`);
   }
 
+  /**
+   * Asks for every action of one event again, in order, and its current statistics: for a client that
+   * finds a number missing from an event's `sequence`, or that starts in the middle of a fight. They are
+   * delivered into the stats queue, then a `snapshotComplete` whose `requestId` is the one returned.
+   */
+  async recoverEventStats(eventId: string): Promise<string> {
+    const queue = this.stats?.consumer.queue;
+    if (!queue) throw new Error('The stats queue is not being consumed: set `stats` and connect first');
+    const params = new URLSearchParams({ consumer_queue: queue, sport: this.config.sport });
+    const url = `${this.apiRoot()}/recovery/stats/events/${encodeURIComponent(eventId)}/initiate_request?${params}`;
+    const response = await fetch(url, { method: 'POST', headers: { 'X-API-Key': this.config.accessToken } });
+    if (!response.ok) throw new Error(`SOS API ${response.status} for ${url}`);
+    return ((await response.json()) as { requestId: string }).requestId;
+  }
+
   private fixturesPath(): string {
     return `${this.apiRoot()}/v1/sports/${this.config.sport}/events`;
   }
@@ -190,11 +230,13 @@ export class SosClient extends EventEmitter {
         console.error('[SosSDK] Failed to start consumer:', err);
         this.emit('error', err);
       }
+      await this.startStats();
     });
 
     this.amqpConnection.on('disconnected', () => {
       console.log('[SosSDK] AMQP disconnected');
       this.recoveryManager.stopMonitoring();
+      this.stats?.recovery.stopMonitoring();
       this.emit('disconnected');
     });
 
@@ -202,6 +244,13 @@ export class SosClient extends EventEmitter {
     this.consumer.on('message', ({ xml, routingKey }: { xml: string; routingKey: string }) => {
       this.handleMessage(xml, routingKey);
     });
+
+    this.stats?.consumer.on('message', ({ xml, routingKey }: { xml: string; routingKey: string }) => {
+      this.handleMessage(xml, routingKey, this.stats!.recovery);
+    });
+    this.stats?.recovery.on('recoveryStarted', data => this.emit('statsRecoveryStarted', data));
+    this.stats?.recovery.on('recoveryCompleted', () => this.emit('statsRecoveryCompleted'));
+    this.stats?.recovery.on('error', err => this.emit('error', err));
 
     // Recovery events
     this.recoveryManager.on('recoveryStarted', (data) => {
@@ -217,7 +266,23 @@ export class SosClient extends EventEmitter {
     });
   }
 
-  private handleMessage(xml: string, routingKey: string): void {
+  // After the odds and apart from them: an account without the stats has no such queue, and its odds go on.
+  private async startStats(): Promise<void> {
+    if (!this.stats) return;
+    const { consumer, recovery, hasConnected } = this.stats;
+    try {
+      await consumer.start();
+      recovery.setConsumerQueue(consumer.queue);
+      recovery.startMonitoring();
+      this.stats.hasConnected = true;
+      if (hasConnected) void recovery.onReconnect();
+    } catch (err: any) {
+      console.error('[SosSDK] Failed to start the stats consumer:', err);
+      this.emit('error', new Error(`Actions and statistics are not available: ${err.message}`));
+    }
+  }
+
+  private handleMessage(xml: string, routingKey: string, recovery: RecoveryManager = this.recoveryManager): void {
     try {
       const msgType = detectMessageType(xml);
       const parsed = parseSosXml(xml);
@@ -248,11 +313,17 @@ export class SosClient extends EventEmitter {
           // silence from recovery; emitted, it could not be told from this feed's own.
           const sport = aliveSport(routingKey);
           if (sport === undefined || sport === this.config.sport) {
-            this.recoveryManager.onAlive(parsed as AliveEvent);
+            recovery.onAlive(parsed as AliveEvent);
             this.emit('alive', parsed as AliveEvent);
           }
           break;
         }
+        case 'event_action':
+          this.emit('eventAction', parsed as EventActionEvent);
+          break;
+        case 'event_statistics':
+          this.emit('eventStatistics', parsed as EventStatisticsEvent);
+          break;
       }
     } catch (err: any) {
       console.error('[SosSDK] Failed to parse message:', err.message);

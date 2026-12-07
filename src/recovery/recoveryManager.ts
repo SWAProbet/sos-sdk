@@ -1,8 +1,9 @@
 import { EventEmitter } from 'events';
 import { AliveEvent } from '../types';
 
-// The producer asked when no alive has named one yet: the live producer.
-const DEFAULT_PRODUCER_ID = 1;
+// The producer asked when no alive has named one yet: the live one, or the one of the stats for the stats queue.
+export const LIVE_PRODUCER_ID = 1;
+export const STATS_PRODUCER_ID = 2;
 
 interface RecoveryRequest {
   producerId: number;
@@ -32,6 +33,7 @@ export class RecoveryManager extends EventEmitter {
     private autoRecover: boolean,
     private apiBasePath: string = '/sos',
     private sport?: string,
+    private defaultProducerId: number = LIVE_PRODUCER_ID,
   ) {
     super();
   }
@@ -126,10 +128,10 @@ export class RecoveryManager extends EventEmitter {
     }
   }
 
-  // Every producer heard from, or the live producer from the first connect when none was.
+  // Every producer heard from, or this queue's own from the first connect when none was.
   private recoveryPoints(): Map<number, number> {
     if (this.checkpoints.size > 0) return new Map(this.checkpoints);
-    return new Map([[DEFAULT_PRODUCER_ID, this.monitoringSince ?? this.lastAliveAt]]);
+    return new Map([[this.defaultProducerId, this.monitoringSince ?? this.lastAliveAt]]);
   }
 
   private sportQuery(): string {

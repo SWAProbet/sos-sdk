@@ -5,6 +5,7 @@ import { AmqpConnection } from './connection';
 export class AmqpConsumer extends EventEmitter {
   private queueName: string | null = null;
   private consumerTag: string | null = null;
+  private channel: Channel | null = null;
 
   constructor(
     private connection: AmqpConnection,
@@ -12,6 +13,8 @@ export class AmqpConsumer extends EventEmitter {
     private bindingPatterns: string[],
     // The partner's durable queue, when that is the one to consume; unset, a queue of this connection's own.
     private durableQueue?: string,
+    // Consume on a channel of its own, so that a refusal of this queue closes nothing but this consumer.
+    private ownChannel = false,
   ) {
     super();
   }
@@ -25,8 +28,9 @@ export class AmqpConsumer extends EventEmitter {
    * Set up the queue and start consuming messages.
    */
   async start(queuePrefix: string = 'swa.sos.sdk'): Promise<void> {
-    const channel = this.connection.getChannel();
+    const channel = this.ownChannel ? await this.connection.openChannel() : this.connection.getChannel();
     if (!channel) throw new Error('AMQP not connected');
+    this.channel = channel;
 
     if (this.durableQueue) {
       // The server declared and bound the partner queue, and partner credentials can neither
@@ -66,14 +70,16 @@ export class AmqpConsumer extends EventEmitter {
   }
 
   async stop(): Promise<void> {
-    const channel = this.connection.getChannel();
+    const channel = this.ownChannel ? this.channel : this.connection.getChannel();
     if (channel && this.consumerTag) {
       try {
         await channel.cancel(this.consumerTag);
+        if (this.ownChannel) await channel.close();
       } catch {
         // ignore
       }
     }
+    this.channel = null;
     this.consumerTag = null;
     this.queueName = null;
   }
