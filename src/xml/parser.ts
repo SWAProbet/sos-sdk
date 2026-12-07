@@ -7,6 +7,10 @@ import {
   FixtureChangeEvent,
   SnapshotCompleteEvent,
   AliveEvent,
+  EventActionEvent,
+  EventStatisticsEvent,
+  Side,
+  Statistics,
   Market,
   Outcome,
   SettlementMarket,
@@ -18,12 +22,13 @@ const xmlParser = new XMLParser({
   attributeNamePrefix: '@_',
   allowBooleanAttributes: true,
   parseAttributeValue: true,
-  isArray: (tagName) => ['market', 'outcome', 'competitor', 'result'].includes(tagName),
+  isArray: (tagName) => ['market', 'outcome', 'competitor', 'result', 'stat', 'round'].includes(tagName),
 });
 
 export function parseSosXml(
   xml: string,
-): OddsChangeEvent | BetSettlementEvent | BetStopEvent | BetCancelEvent | FixtureChangeEvent | SnapshotCompleteEvent | AliveEvent | null {
+): OddsChangeEvent | BetSettlementEvent | BetStopEvent | BetCancelEvent | FixtureChangeEvent | SnapshotCompleteEvent | AliveEvent
+  | EventActionEvent | EventStatisticsEvent | null {
   const parsed = xmlParser.parse(xml);
 
   if (parsed.odds_change) return parseOddsChange(parsed.odds_change);
@@ -33,6 +38,8 @@ export function parseSosXml(
   if (parsed.fixture_change) return parseFixtureChange(parsed.fixture_change);
   if (parsed.snapshot_complete) return parseSnapshotComplete(parsed.snapshot_complete);
   if (parsed.alive) return parseAlive(parsed.alive);
+  if (parsed.event_action) return parseEventAction(parsed.event_action);
+  if (parsed.event_statistics) return parseEventStatistics(parsed.event_statistics);
 
   return null;
 }
@@ -184,6 +191,53 @@ function parseAlive(alive: any): AliveEvent {
   };
 }
 
+function parseEventAction(message: any): EventActionEvent {
+  const action = message.action ?? {};
+  const text = (name: string) => action[`@_${name}`] != null ? String(action[`@_${name}`]) : undefined;
+  return {
+    productId: Number(message['@_product']),
+    eventId: String(message['@_event_id']),
+    timestamp: Number(message['@_timestamp']),
+    sequence: Number(message['@_sequence']),
+    action: {
+      id: String(action['@_id']),
+      change: text('change') as EventActionEvent['action']['change'],
+      type: String(action['@_type']),
+      competitor: text('competitor') as Side | undefined,
+      round: optionalNumber(action['@_round']),
+      matchTime: text('match_time'),
+      outcome: text('outcome') as EventActionEvent['action']['outcome'],
+      target: text('target'),
+      technique: text('technique'),
+      significant: optionalBoolean(action['@_significant']),
+      position: text('position'),
+      method: text('method'),
+      winner: text('winner') as Side | undefined,
+    },
+  };
+}
+
+function parseStatistics(element: any): Statistics {
+  return Object.fromEntries((element?.stat ?? []).map((stat: any) =>
+    [String(stat['@_name']), { home: Number(stat['@_home']), away: Number(stat['@_away']) }]));
+}
+
+function parseEventStatistics(message: any): EventStatisticsEvent {
+  return {
+    productId: Number(message['@_product']),
+    eventId: String(message['@_event_id']),
+    timestamp: Number(message['@_timestamp']),
+    revision: Number(message['@_revision']),
+    final: optionalBoolean(message['@_final']) ?? false,
+    clock: message.clock ? {
+      round: optionalNumber(message.clock['@_round']),
+      matchTime: message.clock['@_match_time'] != null ? String(message.clock['@_match_time']) : undefined,
+    } : undefined,
+    totals: parseStatistics(message.totals),
+    rounds: (message.round ?? []).map((round: any) => ({ number: Number(round['@_number']), stats: parseStatistics(round) })),
+  };
+}
+
 // parseAttributeValue has already typed an attribute where it could ("3" is 3, "false" is
 // false), so these take either form and answer undefined where the feed sent nothing usable.
 function optionalNumber(value: unknown): number | undefined {
@@ -208,5 +262,7 @@ export function detectMessageType(xml: string): string | null {
   if (xml.includes('<fixture_change')) return 'fixture_change';
   if (xml.includes('<snapshot_complete')) return 'snapshot_complete';
   if (xml.includes('<alive')) return 'alive';
+  if (xml.includes('<event_action')) return 'event_action';
+  if (xml.includes('<event_statistics')) return 'event_statistics';
   return null;
 }
