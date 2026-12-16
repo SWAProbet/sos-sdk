@@ -4,10 +4,17 @@ import { AmqpConsumer } from './amqp/consumer';
 import { RecoveryManager } from './recovery/recoveryManager';
 import { parseSosXml, detectMessageType } from './xml/parser';
 import {
+  EventRecoveryKind,
+  EventRecoveryOptions,
+  EventRecoveryRequest,
+  EventRecoveryStatus,
   EventSummary,
   Fixture,
   FixtureFilters,
+  Probabilities,
+  ProbabilitiesOptions,
   SosClientConfig,
+  SosProduct,
   SosSport,
   SosEventMap,
   OddsChangeEvent,
@@ -39,6 +46,13 @@ function aliveSport(routingKey: string): string | undefined {
   if (!routingKey.startsWith(ALIVE_KEY_PREFIX)) return undefined;
   const sport = routingKey.slice(ALIVE_KEY_PREFIX.length);
   return sport && sport !== '-' ? sport : undefined;
+}
+
+// The book a per-event request reads or replays; anything but the two names is refused before asking.
+function productOf(product: SosProduct | undefined): SosProduct {
+  if (product === undefined) return 'live';
+  if (product === 'live' || product === 'prematch') return product;
+  throw new Error(`product is live or prematch, not ${String(product)}`);
 }
 
 // Every option with its default filled in, except the durable queue, which has none.
@@ -157,6 +171,77 @@ export class SosClient extends EventEmitter {
     return this.getJson<EventSummary>(`${this.fixturesPath()}/${encodeURIComponent(eventId)}/summary/json`);
   }
 
+  /**
+   * The current prices of one event, read over HTTP rather than the queue: every market, or one
+   * market, or one line of it. Null when the feed holds no odds for the event.
+   */
+  async getProbabilities(eventId: string, options: ProbabilitiesOptions = {}): Promise<Probabilities | null> {
+    const product = productOf(options.product);
+    const hasMarket = options.marketId !== undefined && options.marketId !== '';
+    if (options.specifiers && !hasMarket) {
+      throw new Error('getProbabilities: specifiers need a marketId');
+    }
+    const parts = [eventId, ...(hasMarket ? [String(options.marketId)] : []), ...(options.specifiers ? [options.specifiers] : [])];
+    const path = parts.map(part => encodeURIComponent(part)).join('/');
+    return this.getJson<Probabilities>(`${this.apiRoot()}/v1/probabilities/${path}/json${this.eventQuery({ product: product === 'prematch' ? product : undefined })}`);
+  }
+
+  /**
+   * Asks the server to resend one event's current prices into the queue this client reads, where
+   * they arrive as `oddsChange`. Resolves once the server has accepted the request.
+   */
+  async recoverEvent(eventId: string, options: EventRecoveryOptions = {}): Promise<EventRecoveryRequest> {
+    return this.requestEventRecovery('odds', eventId, options);
+  }
+
+  /**
+   * Asks the server to resend one event's settlements, rollbacks, bet stops and cancellations into
+   * the queue this client reads. Resolves once the server has accepted the request.
+   */
+  async recoverStatefulMessages(eventId: string, options: EventRecoveryOptions = {}): Promise<EventRecoveryRequest> {
+    return this.requestEventRecovery('stateful_messages', eventId, options);
+  }
+
+  /**
+   * Where a replay of one event has got to, or null when the server does not know the request.
+   * Name the same `product` the replay was asked for.
+   */
+  async getEventRecoveryStatus(eventId: string, requestId: string, options: EventRecoveryOptions = {}): Promise<EventRecoveryStatus | null> {
+    const root = this.recoveryRoot(productOf(options.product));
+    return this.getJson<EventRecoveryStatus>(`${root}/events/${encodeURIComponent(eventId)}/status${this.eventQuery({ request_id: requestId })}`);
+  }
+
+  private async requestEventRecovery(kind: EventRecoveryKind, eventId: string, options: EventRecoveryOptions): Promise<EventRecoveryRequest> {
+    const root = this.recoveryRoot(productOf(options.product));
+    const url = `${root}/${kind}/events/${encodeURIComponent(eventId)}/initiate_request${this.eventQuery({ consumer_queue: this.replayQueue() })}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'X-API-Key': this.config.accessToken, 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) throw await this.failure(response, url);
+    return (await response.json()) as EventRecoveryRequest;
+  }
+
+  // The live book replays from /recovery, the pre-match one from /pre/recovery.
+  private recoveryRoot(product: SosProduct): string {
+    return `${this.apiRoot()}${product === 'prematch' ? '/pre/recovery' : '/recovery'}`;
+  }
+
+  // Where a replay is delivered: the queue this connection consumes, else the configured durable
+  // queue. With neither, none is named and the server delivers into the partner's durable queue.
+  private replayQueue(): string | undefined {
+    return this.consumer.queue ?? this.config.queue;
+  }
+
+  // Every per-event request names the client's sport: a shared server picks the sport's feed by it.
+  private eventQuery(params: Record<string, string | undefined>): string {
+    const search = new URLSearchParams({ sport: this.config.sport });
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) search.set(key, value);
+    }
+    return `?${search.toString()}`;
+  }
+
   private fixturesPath(): string {
     return `${this.apiRoot()}/v1/sports/${this.config.sport}/events`;
   }
@@ -169,8 +254,15 @@ export class SosClient extends EventEmitter {
   private async getJson<T>(url: string): Promise<T | null> {
     const response = await fetch(url, { headers: { 'X-API-Key': this.config.accessToken } });
     if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`SOS API ${response.status} for ${url}`);
+    if (!response.ok) throw await this.failure(response, url);
     return (await response.json()) as T;
+  }
+
+  // The status and the url, then the server's own reason where its body names one.
+  private async failure(response: Response, url: string): Promise<Error> {
+    const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    const reason = typeof body?.error === 'string' && body.error !== '' ? `: ${body.error}` : '';
+    return new Error(`SOS API ${response.status} for ${url}${reason}`);
   }
 
   private wireEvents(): void {

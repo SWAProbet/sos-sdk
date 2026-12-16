@@ -34,4 +34,12 @@ export {
   EventSummary,
   EventSummaryMarket,
   EventSummaryOutcome,
+  SosProduct,
+  Probabilities,
+  ProbabilitiesMarket,
+  ProbabilitiesOptions,
+  EventRecoveryKind,
+  EventRecoveryOptions,
+  EventRecoveryRequest,
+  EventRecoveryStatus,
 } from './types';
