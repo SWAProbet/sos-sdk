@@ -124,6 +124,10 @@ Beyond ids, timestamps, markets and outcomes, the events carry these fields. Eac
 | `betStop` | `marketStatus` | Status applied to the stopped markets: `0`, deactivated |
 | `betCancel` | `markets[].specifiers` | The cancelled line, written as on `oddsChange` and `betSettlement`, so it can be matched to its market |
 
+For partner-specific odds, set `queue` to the partner's issued durable queue.
+Use one logical consumer per queue. Direct odds and replay retain their original
+topic routing key in the SDK via the `x-sos-routing-key` header.
+
 ## Recovery
 
 With `autoRecover` on, the client asks the server to replay what it missed in two cases: when no alive has arrived for `aliveTimeoutMs`, and when the connection comes back after a drop. The first connect asks for nothing. A replay starts from the last alive heard before the gap, using the feed's own timestamp on that alive, and is requested once for each producer the client has heard from. The request names the queue the connection consumes from as `consumer_queue`. If a recovery fails, its starting point is kept and it is tried again after `aliveTimeoutMs`, so alives arriving in the meantime cannot shrink what is replayed. A producer the service refuses with a 403 that names its reason is the exception, as it does the pre-match producer for an account entitled to in-play alone: that answer is final, so it is reported once on `error`, naming the producer and the server's reason, the other producers are still replayed, and the refused one is not asked for again until the client is restarted. A 403 with no reason in its body is a gateway's, as for an address that is not on the allow-list, and is retried like any other failure. `recoveryStarted` and `recoveryCompleted` fire once for the whole recovery, and `estimatedMessages` counts every producer replayed; neither fires when the server refuses every producer.
