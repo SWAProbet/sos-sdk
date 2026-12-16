@@ -96,6 +96,10 @@ new SosClient(config: SosClientConfig)
 - `getFixtures(filters?)`: every fixture the feed holds for the client's sport, as `Fixture[]`. Filters are `date` (YYYY-MM-DD), `status` and `isLiveOdds`. A bare date string is still accepted.
 - `getFixture(eventId)`: one fixture, or `null` when the feed does not hold it.
 - `getEventSummary(eventId)`: the fixture with its result and settlement state, or `null`.
+- `getProbabilities(eventId, options?)`: the event's current prices over HTTP, as `Probabilities`: every market, or one market with `marketId`, or one line of it with `marketId` and `specifiers` (written as on `oddsChange`, for example `total=2.5|roundnr=1`). `product: 'prematch'` reads the pre-match book; the default is the live one. `null` when the feed holds no odds for the event.
+- `recoverEvent(eventId, options?)`: asks the server to resend the event's current prices into the queue this client reads, where they arrive as `oddsChange`. Resolves to the accepted request, `EventRecoveryRequest`, with its `requestId`, `queue` and `estimatedMessages`.
+- `recoverStatefulMessages(eventId, options?)`: the same for the event's settlements, rollbacks, bet stops and cancellations.
+- `getEventRecoveryStatus(eventId, requestId, options?)`: where that replay has got to, as `EventRecoveryStatus`, or `null` for a request the server does not know.
 
 #### Events
 
@@ -130,6 +134,10 @@ With `autoRecover` on, the client asks the server to replay what it missed in tw
 
 With `queue` set, `consumer_queue` is your durable queue and the replay is delivered into it. That queue also holds what is published while no client is connected, for up to 72 hours, and delivers it on the next connect, so expect the replay that follows a reconnect to repeat messages already read from the queue. The queue carries every sport on your account, and the client reads only `sport`'s heartbeat from it, neither counting nor emitting another sport's, so a sport that stays alive cannot hide this feed's silence. Your other sports' messages are delivered as they come, but a replay is requested for `sport` alone. Run one client per durable queue: clients that share a queue split its messages between them.
 
+### One event
+
+`recoverEvent` and `recoverStatefulMessages` replay one event when asked, apart from the automatic recovery above: they fire neither `recoveryStarted` nor `recoveryCompleted`, and the replayed messages arrive as the usual events. The replay goes into the queue the connection consumes from, or into your durable queue when `queue` is set. Asked before `connect()` without `queue`, the request names no queue and the server delivers into your durable partner queue. `product: 'prematch'` replays the pre-match book, and `getEventRecoveryStatus` then needs the same `product`. An HTTP-only account has no queue to replay into, and the server refuses the request with a 403; read `getProbabilities` instead. A refusal or failure rejects with an `Error` naming the status, the url and the server's reason when it gives one.
+
 ## Types
 
 All types are exported from the package:
@@ -145,6 +153,9 @@ import type {
   SettlementMarket,
   SettlementOutcome,
   SportEventStatus,
+  Probabilities,
+  EventRecoveryRequest,
+  EventRecoveryStatus,
 } from '@swa-voltron/sos-sdk';
 ```
 

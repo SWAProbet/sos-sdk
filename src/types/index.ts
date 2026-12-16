@@ -226,3 +226,71 @@ export interface EventSummary {
   lastSettlementAt: string | null;
   generatedAt: string;
 }
+
+// --- One event over HTTP: its current prices, and a replay of its messages ---
+
+/** An event has two books: the live one and the pre-match one. */
+export type SosProduct = 'live' | 'prematch';
+
+export interface ProbabilitiesOptions {
+  /** One market, by the id the feed gives it, for example `186`. */
+  marketId?: string | number;
+  /** One line of that market, written as on `oddsChange`, for example `total=2.5|roundnr=1`. Needs `marketId`. */
+  specifiers?: string;
+  /** The book to read. Default: `live`. */
+  product?: SosProduct;
+}
+
+export interface ProbabilitiesMarket {
+  id: string;
+  specifiers?: string;
+  status: number;
+  outcomes: Outcome[];
+}
+
+/** An event's current prices, as `/v1/probabilities/{eventId}/json` answers them. */
+export interface Probabilities {
+  /** Without the leading `sr:`, for example `match:72065192`. */
+  eventId: string;
+  /** The producer of the book read: 1 live, 3 pre-match. */
+  productId: number;
+  /** Epoch millis of the odds_change the prices come from. */
+  timestamp: number;
+  /** ISO 8601, when the server answered. */
+  generatedAt: string;
+  markets: ProbabilitiesMarket[];
+}
+
+/** `odds` resends the current prices; `stateful_messages` the settlements, rollbacks, bet stops and cancellations. */
+export type EventRecoveryKind = 'odds' | 'stateful_messages';
+
+export interface EventRecoveryOptions {
+  /** The book to replay. Default: `live`. */
+  product?: SosProduct;
+}
+
+/** The server's answer to a replay request: accepted, and to be delivered into `queue`. */
+export interface EventRecoveryRequest {
+  requestId: string;
+  /** Without the leading `sr:`, for example `match:72065192`. */
+  eventId: string;
+  producerId: number;
+  kind: EventRecoveryKind;
+  queue: string;
+  estimatedMessages: number;
+  status: 'accepted';
+}
+
+export interface EventRecoveryStatus {
+  requestId: string;
+  eventId: string;
+  kind: EventRecoveryKind;
+  queue: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  totalMessages: number;
+  replayedMessages: number;
+  /** ISO 8601. */
+  startedAt: string;
+  /** ISO 8601, once the replay has finished. */
+  completedAt?: string;
+}
