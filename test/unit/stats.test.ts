@@ -173,8 +173,8 @@ describe('a client that takes the stats', () => {
     assert.deepEqual(heard.map(event => event.productId), [2, 1, 1, 1, 1], 'boxing\'s is not this feed\'s');
     const after = encodeURIComponent(new Date(NOW).toISOString());
     assert.deepEqual(calls, [
-      `POST https://api.example/sos/recovery/2/initiate_request?after=${after}&consumer_queue=amq.gen-2&sport=mma`,
-      'GET https://api.example/sos/recovery/2/status?request_id=req&sport=mma',
+      `POST https://api.example/sos/mma/recovery/2/initiate_request?after=${after}&consumer_queue=amq.gen-2&sport=mma`,
+      'GET https://api.example/sos/mma/recovery/2/status?request_id=req&sport=mma',
     ]);
     assert.deepEqual(events, ['statsRecoveryStarted', 'statsRecoveryCompleted'], 'nothing is said about the odds');
     await client.disconnect();
@@ -195,7 +195,7 @@ describe('a client that takes the stats', () => {
   it('asks for one event again, into the stats queue', async () => {
     const { client, calls } = await connected({ queue: 'swa.sos.partner.3f9a1c2e' });
     assert.equal(await client.recoverEventStats('match:76234538'), 'req');
-    assert.deepEqual(calls, ['POST https://api.example/sos/recovery/stats/events/match%3A76234538/initiate_request?consumer_queue=swa.sos.partner.3f9a1c2e.stats&sport=mma']);
+    assert.deepEqual(calls, ['POST https://api.example/sos/mma/recovery/stats/events/match%3A76234538/initiate_request?consumer_queue=swa.sos.partner.3f9a1c2e.stats&sport=mma']);
     mock.method(globalThis, 'fetch', async () => new Response('{"error":"Stats recovery not permitted"}', { status: 403 }));
     await assert.rejects(client.recoverEventStats('match:76234538'), /SOS API 403/);
     await client.disconnect();

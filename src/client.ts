@@ -22,6 +22,12 @@ import {
 } from './types';
 
 const DEFAULT_SPORT: SosSport = 'mma';
+// Each sport's partner routes are served under its own path.
+const DEFAULT_API_BASE_PATH = '/sos/{sport}';
+
+export function apiBasePathFor(apiBasePath: string, sport: SosSport): string {
+  return apiBasePath.replace(/\{sport\}/g, sport);
+}
 
 // Alive is published per sport, on system.live.alive.{sport}.
 const ALIVE_KEY_PREFIX = 'system.live.alive.';
@@ -71,7 +77,7 @@ export class SosClient extends EventEmitter {
       accessToken: userConfig.accessToken,
       amqpHost: userConfig.amqpHost,
       apiHost: userConfig.apiHost,
-      apiBasePath: userConfig.apiBasePath ?? '/sos',
+      apiBasePath: apiBasePathFor(userConfig.apiBasePath ?? DEFAULT_API_BASE_PATH, userConfig.sport ?? DEFAULT_SPORT),
       sport: userConfig.sport ?? DEFAULT_SPORT,
       bindingPatterns:
         userConfig.bindingPatterns || defaultBindingPatterns(userConfig.sport ?? DEFAULT_SPORT),
@@ -228,7 +234,7 @@ export class SosClient extends EventEmitter {
         if (isReconnect) void this.recoveryManager.onReconnect();
       } catch (err: any) {
         console.error('[SosSDK] Failed to start consumer:', err);
-        this.emit('error', err);
+        this.emit('error', withQueueHint(err, this.config.queue));
       }
       await this.startStats();
     });
@@ -329,4 +335,16 @@ export class SosClient extends EventEmitter {
       console.error('[SosSDK] Failed to parse message:', err.message);
     }
   }
+}
+
+// A sport's own broker lets a partner login read only its durable queue, so declaring a queue of
+// the connection's own is refused with a 403. Say which option fixes it.
+function withQueueHint(err: any, queue: string | undefined): any {
+  if (queue || err?.code !== 403) return err;
+  const hinted = new Error(
+    `${err.message} The broker refused a queue of this connection's own: set \`queue\` to your durable partner queue, swa.sos.partner.{partnerId}.`,
+  );
+  (hinted as any).code = err.code;
+  (hinted as any).cause = err;
+  return hinted;
 }

@@ -151,13 +151,16 @@ export interface AliveEvent {
   subscribed: boolean;
 }
 
-export type SosSport = 'tennis' | 'tabletennis' | 'volleyball' | 'mma' | 'boxing';
+export type SosSport = 'tennis' | 'tabletennis' | 'volleyball' | 'padel' | 'mma' | 'boxing';
 
 export interface SosClientConfig {
   accessToken: string;
   amqpHost: string;
   apiHost: string;
-  /** Path the REST API is mounted at behind apiHost. Default: /sos. */
+  /**
+   * Path the REST API is mounted at behind apiHost. `{sport}` in it is replaced by `sport`.
+   * Default: /sos/{sport}, where each sport's partner routes are served.
+   */
   apiBasePath?: string;
   /** Sport this feed carries. Drives binding patterns and the fixtures path. Default: mma. */
   sport?: SosSport;
@@ -169,9 +172,9 @@ export interface SosClientConfig {
   /**
    * Name of your durable partner queue, `swa.sos.partner.{partnerId}`. When set, the client
    * consumes that queue by name and declares and binds nothing: partner credentials can neither
-   * declare a named queue nor change its bindings. The queue carries every sport on the account,
-   * but only `sport`'s heartbeat counts as this feed's, and recovery covers `sport` alone.
-   * Default: an exclusive auto-delete queue per connection.
+   * declare a named queue nor change its bindings. Required on a sport's own broker, where a
+   * partner login can read only this queue. Only `sport`'s heartbeat counts as this feed's, and
+   * recovery covers `sport` alone. Default: an exclusive auto-delete queue per connection.
    */
   queue?: string;
   /**
