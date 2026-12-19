@@ -20,6 +20,14 @@ export class AmqpConnection extends EventEmitter {
     return this.channel;
   }
 
+  // A channel apart from the connection's own: the broker closes a channel on any refusal, and whatever else is on it.
+  async openChannel(): Promise<Channel> {
+    if (!this.connection) throw new Error('AMQP not connected');
+    const channel = await this.connection.createChannel();
+    channel.on('error', (err: Error) => console.error('[SosSDK:AMQP] Channel error:', err.message));
+    return channel;
+  }
+
   async connect(): Promise<void> {
     this.isIntentionallyClosed = false;
     await this.attemptConnection();
