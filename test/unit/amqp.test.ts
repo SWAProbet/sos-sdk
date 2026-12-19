@@ -268,6 +268,24 @@ describe('SosClient over the feed', () => {
     await client.disconnect();
   });
 
+  it('names the queue option when a sport broker refuses a queue of the connection\'s own', async () => {
+    const broker = fakeBroker();
+    broker.channel.assertQueue = async (queue: string) => {
+      throw Object.assign(new Error(`Operation failed: QueueDeclare; 403 (ACCESS-REFUSED) with message "configure access to queue '${queue}' refused"`), { code: 403 });
+    };
+    mock.method(amqplib, 'connect', async () => broker.connection as never);
+    const client = new SosClient({ accessToken: 'key', amqpHost: 'amqp://broker', apiHost: 'https://api.example', sport: 'padel' });
+    const errors: Error[] = [];
+    client.on('error', err => errors.push(err));
+    await client.connect();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /403 \(ACCESS-REFUSED\)/);
+    assert.match(errors[0].message, /set `queue` to your durable partner queue, swa\.sos\.partner\.\{partnerId\}/);
+    assert.equal((errors[0] as Error & { code?: number }).code, 403);
+    await client.disconnect();
+  });
+
   it('reports a consumer that cannot start, and reads market descriptions with the key', async () => {
     const broker = fakeBroker();
     broker.channel.assertQueue = async () => { throw new Error('no queues'); };
@@ -282,7 +300,7 @@ describe('SosClient over the feed', () => {
     const calls: string[] = [];
     mock.method(globalThis, 'fetch', async (url: string) => { calls.push(url); return new Response(JSON.stringify({ markets: [] })); });
     assert.deepEqual(await client.getMarketDescriptions(), { markets: [] });
-    assert.deepEqual(calls, ['https://api.example/sos/v1/descriptions/markets/json?sport=mma']);
+    assert.deepEqual(calls, ['https://api.example/sos/mma/v1/descriptions/markets/json?sport=mma']);
     await client.disconnect();
   });
 });

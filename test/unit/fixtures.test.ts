@@ -47,7 +47,7 @@ describe('fixtures through the SDK', () => {
 
     const fixtures = await client('boxing').getFixtures({ date: '2026-09-15', status: 'SCHEDULED', isLiveOdds: true });
 
-    assert.equal(calls[0].url, 'https://api.example/sos/v1/sports/boxing/events/json?date=2026-09-15&status=SCHEDULED&is_liveodds=true');
+    assert.equal(calls[0].url, 'https://api.example/sos/boxing/v1/sports/boxing/events/json?date=2026-09-15&status=SCHEDULED&is_liveodds=true');
     assert.equal(calls[0].headers['X-API-Key'], 'key');
     assert.deepEqual(fixtures, [FIXTURE]);
     assert.equal(fixtures[0].competitors[0].gender, 'female');
@@ -58,15 +58,15 @@ describe('fixtures through the SDK', () => {
   it('still takes a bare date, as the old signature did, and defaults the sport to mma', async () => {
     const { calls } = stubFetch(200, { events: [] });
     assert.deepEqual(await client().getFixtures('2026-09-01'), []);
-    assert.equal(calls[0].url, 'https://api.example/sos/v1/sports/mma/events/json?date=2026-09-01');
+    assert.equal(calls[0].url, 'https://api.example/sos/mma/v1/sports/mma/events/json?date=2026-09-01');
     await client().getFixtures();
-    assert.equal(calls[1].url, 'https://api.example/sos/v1/sports/mma/events/json');
+    assert.equal(calls[1].url, 'https://api.example/sos/mma/v1/sports/mma/events/json');
   });
 
   it('reads one fixture, escaping the id in the path, and answers null for one the feed does not hold', async () => {
     const found = stubFetch(200, FIXTURE);
     assert.deepEqual(await client('boxing').getFixture('sr:match:72065192'), FIXTURE);
-    assert.equal(found.calls[0].url, 'https://api.example/sos/v1/sports/boxing/events/sr%3Amatch%3A72065192');
+    assert.equal(found.calls[0].url, 'https://api.example/sos/boxing/v1/sports/boxing/events/sr%3Amatch%3A72065192');
     mock.restoreAll();
 
     stubFetch(404, { error: 'Event not found' });
@@ -84,7 +84,7 @@ describe('fixtures through the SDK', () => {
     };
     const { calls } = stubFetch(200, summary);
     assert.deepEqual(await client('boxing').getEventSummary('sr:match:72065192'), summary);
-    assert.equal(calls[0].url, 'https://api.example/sos/v1/sports/boxing/events/sr%3Amatch%3A72065192/summary/json');
+    assert.equal(calls[0].url, 'https://api.example/sos/boxing/v1/sports/boxing/events/sr%3Amatch%3A72065192/summary/json');
     mock.restoreAll();
 
     stubFetch(404, { error: 'Event not found' });
@@ -119,5 +119,28 @@ describe('shared server catalogue scope', () => {
     const { calls } = stubFetch(200, []);
     await client('boxing').getMarketDescriptions();
     assert.equal(new URL(calls[0].url).searchParams.get('sport'), 'boxing');
+  });
+});
+
+describe('the API path for each sport', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('serves each sport under /sos/{sport} by default, padel included', async () => {
+    const { calls } = stubFetch(200, { events: [] });
+    const padel = new SosClient({ accessToken: 'key', amqpHost: 'amqp://unused', apiHost: 'https://api.example', sport: 'padel' });
+    await padel.getFixtures();
+    assert.equal(calls[0].url, 'https://api.example/sos/padel/v1/sports/padel/events/json');
+  });
+
+  it('fills {sport} in a path given, and leaves a path without it as it is', async () => {
+    const { calls } = stubFetch(200, { events: [] });
+    const own = (apiBasePath: string) =>
+      new SosClient({ accessToken: 'key', amqpHost: 'amqp://unused', apiHost: 'https://api.example', apiBasePath, sport: 'tennis' });
+    await own('/gw/{sport}/sos').getFixtures();
+    await own('/sos').getFixtures();
+    assert.deepEqual(calls.map(call => call.url), [
+      'https://api.example/gw/tennis/sos/v1/sports/tennis/events/json',
+      'https://api.example/sos/v1/sports/tennis/events/json',
+    ]);
   });
 });

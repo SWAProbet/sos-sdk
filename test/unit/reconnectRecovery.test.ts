@@ -81,8 +81,8 @@ describe('recovery after a reconnect', () => {
     assert.deepEqual(callsOnFirstConnect, [], 'the first connect has nothing to recover');
     const after = encodeURIComponent(new Date(LAST_ALIVE).toISOString());
     assert.deepEqual(calls, [
-      `POST https://api.example/sos/recovery/1/initiate_request?after=${after}&consumer_queue=amq.gen-second&sport=boxing`,
-      'GET https://api.example/sos/recovery/1/status?request_id=req-1&sport=boxing',
+      `POST https://api.example/sos/boxing/recovery/1/initiate_request?after=${after}&consumer_queue=amq.gen-second&sport=boxing`,
+      'GET https://api.example/sos/boxing/recovery/1/status?request_id=req-1&sport=boxing',
     ]);
     assert.deepEqual(seen, ['started 2', 'completed']);
     await client.disconnect();
@@ -95,8 +95,8 @@ describe('recovery after a reconnect', () => {
     assert.deepEqual(callsOnFirstConnect, []);
     const after = encodeURIComponent(new Date(LAST_ALIVE).toISOString());
     assert.deepEqual(calls, [
-      `POST https://api.example/sos/recovery/1/initiate_request?after=${after}&consumer_queue=${queue}&sport=boxing`,
-      'GET https://api.example/sos/recovery/1/status?request_id=req-1&sport=boxing',
+      `POST https://api.example/sos/boxing/recovery/1/initiate_request?after=${after}&consumer_queue=${queue}&sport=boxing`,
+      'GET https://api.example/sos/boxing/recovery/1/status?request_id=req-1&sport=boxing',
     ]);
     assert.deepEqual(seen, ['started 2', 'completed']);
     // Both connections consume the one queue by name; neither declares or binds.
@@ -149,8 +149,8 @@ describe('recovery when this sport falls silent on the durable queue', () => {
     assert.deepEqual(heard, [LAST_ALIVE], "tennis's heartbeat is not emitted as boxing's");
     const after = encodeURIComponent(new Date(LAST_ALIVE).toISOString());
     assert.deepEqual(calls, [
-      `POST https://api.example/sos/recovery/1/initiate_request?after=${after}&consumer_queue=${QUEUE}&sport=boxing`,
-      'GET https://api.example/sos/recovery/1/status?request_id=req-1&sport=boxing',
+      `POST https://api.example/sos/boxing/recovery/1/initiate_request?after=${after}&consumer_queue=${QUEUE}&sport=boxing`,
+      'GET https://api.example/sos/boxing/recovery/1/status?request_id=req-1&sport=boxing',
     ]);
     await client.disconnect();
   });
