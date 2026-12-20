@@ -1,4 +1,4 @@
-export { SosClient, defaultBindingPatterns } from './client';
+export { SosClient, defaultBindingPatterns, statsBindingPatterns } from './client';
 export { parseSosXml, detectMessageType } from './xml/parser';
 
 // Deprecated aliases from the UOF-era naming; prefer the Sos names.
@@ -17,6 +17,11 @@ export {
   FixtureChangeEvent,
   SnapshotCompleteEvent,
   AliveEvent,
+  EventActionEvent,
+  EventAction,
+  EventStatisticsEvent,
+  Statistics,
+  Side,
   SosClientConfig,
   SosEventMap,
   Market,

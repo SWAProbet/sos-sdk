@@ -65,7 +65,7 @@ describe('the current prices of one event', () => {
     const { calls } = stubFetch(200, PROBABILITIES);
 
     assert.deepEqual(await client().getProbabilities(EVENT), PROBABILITIES);
-    assert.equal(calls[0].url, `https://api.example/sos/v1/probabilities/${ESCAPED}/json?sport=mma`);
+    assert.equal(calls[0].url, `https://api.example/sos/mma/v1/probabilities/${ESCAPED}/json?sport=mma`);
     assert.equal(calls[0].method, 'GET');
     assert.equal(calls[0].headers['X-API-Key'], 'key');
   });
@@ -77,8 +77,8 @@ describe('the current prices of one event', () => {
     await client({ sport: 'boxing' }).getProbabilities(EVENT, { marketId: '1510', specifiers: 'total=2.5|roundnr=1' });
 
     assert.deepEqual(calls.map(c => c.url), [
-      `https://api.example/sos/v1/probabilities/${ESCAPED}/186/json?sport=boxing`,
-      `https://api.example/sos/v1/probabilities/${ESCAPED}/1510/total%3D2.5%7Croundnr%3D1/json?sport=boxing`,
+      `https://api.example/sos/boxing/v1/probabilities/${ESCAPED}/186/json?sport=boxing`,
+      `https://api.example/sos/boxing/v1/probabilities/${ESCAPED}/1510/total%3D2.5%7Croundnr%3D1/json?sport=boxing`,
     ]);
   });
 
@@ -87,7 +87,7 @@ describe('the current prices of one event', () => {
 
     const prices = await client().getProbabilities(EVENT, { product: 'prematch' });
 
-    assert.equal(calls[0].url, `https://api.example/sos/v1/probabilities/${ESCAPED}/json?sport=mma&product=prematch`);
+    assert.equal(calls[0].url, `https://api.example/sos/mma/v1/probabilities/${ESCAPED}/json?sport=mma&product=prematch`);
     assert.equal(prices?.productId, 3);
   });
 
@@ -107,7 +107,7 @@ describe('the current prices of one event', () => {
   it('reports a refusal with the server reason', async () => {
     stubFetch(403, { error: 'Event not permitted' });
     await assert.rejects(client().getProbabilities(EVENT), {
-      message: `SOS API 403 for https://api.example/sos/v1/probabilities/${ESCAPED}/json?sport=mma: Event not permitted`,
+      message: `SOS API 403 for https://api.example/sos/mma/v1/probabilities/${ESCAPED}/json?sport=mma: Event not permitted`,
     });
   });
 });
@@ -119,7 +119,7 @@ describe('a replay of one event', () => {
     const { calls } = stubFetch(202, ACCEPTED);
 
     assert.deepEqual(await client().recoverEvent(EVENT), ACCEPTED);
-    assert.equal(calls[0].url, `https://api.example/sos/recovery/odds/events/${ESCAPED}/initiate_request?sport=mma`);
+    assert.equal(calls[0].url, `https://api.example/sos/mma/recovery/odds/events/${ESCAPED}/initiate_request?sport=mma`);
     assert.equal(calls[0].method, 'POST');
     assert.equal(calls[0].headers['X-API-Key'], 'key');
   });
@@ -129,7 +129,7 @@ describe('a replay of one event', () => {
 
     const request = await client({ sport: 'boxing' }).recoverStatefulMessages(EVENT, { product: 'prematch' });
 
-    assert.equal(calls[0].url, `https://api.example/sos/pre/recovery/stateful_messages/events/${ESCAPED}/initiate_request?sport=boxing`);
+    assert.equal(calls[0].url, `https://api.example/sos/boxing/pre/recovery/stateful_messages/events/${ESCAPED}/initiate_request?sport=boxing`);
     assert.equal(request.kind, 'stateful_messages');
   });
 
@@ -160,7 +160,7 @@ describe('a replay of one event', () => {
   it('turns a failure without a body into an error naming the status and the url', async () => {
     mock.method(globalThis, 'fetch', async () => new Response('Bad Gateway', { status: 502 }));
     await assert.rejects(client().recoverEvent(EVENT), {
-      message: `SOS API 502 for https://api.example/sos/recovery/odds/events/${ESCAPED}/initiate_request?sport=mma`,
+      message: `SOS API 502 for https://api.example/sos/mma/recovery/odds/events/${ESCAPED}/initiate_request?sport=mma`,
     });
   });
 
@@ -180,8 +180,8 @@ describe('a replay of one event', () => {
     assert.deepEqual(await client().getEventRecoveryStatus(EVENT, 'req-1'), status);
     await client().getEventRecoveryStatus(EVENT, 'req-1', { product: 'prematch' });
     assert.deepEqual(found.calls.map(c => c.url), [
-      `https://api.example/sos/recovery/events/${ESCAPED}/status?sport=mma&request_id=req-1`,
-      `https://api.example/sos/pre/recovery/events/${ESCAPED}/status?sport=mma&request_id=req-1`,
+      `https://api.example/sos/mma/recovery/events/${ESCAPED}/status?sport=mma&request_id=req-1`,
+      `https://api.example/sos/mma/pre/recovery/events/${ESCAPED}/status?sport=mma&request_id=req-1`,
     ]);
     mock.restoreAll();
 
