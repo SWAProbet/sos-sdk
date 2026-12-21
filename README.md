@@ -123,7 +123,7 @@ new SwaUofClient(config: SwaUofClientConfig)
 | `getEventSummary(eventId)` | `EventSummary \| null` | Result and settlement state |
 | `getProbabilities(eventId, marketId?, specifiers?)` | `Probabilities \| null` | Current odds in the response body |
 | `recoverEvent(eventId)` | `RecoveryRequestAccepted` | Republish the current odds for one event |
-| `recoverStatefulMessages(eventId)` | `RecoveryRequestAccepted` | Republish settlements and bet stops for one event |
+| `recoverStatefulMessages(eventId)` | `RecoveryRequestAccepted` | Republish settlements, rollbacks, bet stops and cancellations for one event |
 
 `getFixtures` used to take a date string and return the raw JSON body. It now
 takes a query object and returns parsed `Fixture` objects.
@@ -134,6 +134,7 @@ takes a query object and returns parsed `Fixture` objects.
 |---|---|---|
 | `oddsChange` | `OddsChangeEvent` | Odds update |
 | `betSettlement` | `BetSettlementEvent` | Market settlement |
+| `rollbackBetSettlement` | `RollbackBetSettlementEvent` | Settlement rolled back for the identified market lines |
 | `betStop` | `BetStopEvent` | Market suspension |
 | `fixtureChange` | `FixtureChangeEvent` | Event first seen, or its schedule changed |
 | `snapshotComplete` | `SnapshotCompleteEvent` | Recovery replay finished |

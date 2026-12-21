@@ -10,6 +10,7 @@ export {
 export {
   OddsChangeEvent,
   BetSettlementEvent,
+  RollbackBetSettlementEvent,
   BetStopEvent,
   AliveEvent,
   FixtureChangeEvent,
