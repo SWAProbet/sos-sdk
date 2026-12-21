@@ -46,6 +46,14 @@ export interface BetSettlementEvent {
   markets: SettlementMarket[];
 }
 
+export interface RollbackBetSettlementEvent {
+  productId: number;
+  eventId: string;
+  timestamp: number;
+  /** Each market ID and specifiers identifies the exact line whose settlement was rolled back. */
+  markets: Array<{ id: number; specifiers?: string }>;
+}
+
 export interface SettlementMarket {
   id: number;
   specifiers?: string;
@@ -115,6 +123,7 @@ export interface SwaUofClientConfig {
 export type SwaUofEventMap = {
   oddsChange: OddsChangeEvent;
   betSettlement: BetSettlementEvent;
+  rollbackBetSettlement: RollbackBetSettlementEvent;
   betStop: BetStopEvent;
   fixtureChange: FixtureChangeEvent;
   snapshotComplete: SnapshotCompleteEvent;

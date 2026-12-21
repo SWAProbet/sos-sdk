@@ -28,6 +28,26 @@ const ODDS_CHANGE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </odds_change>`;
 
 describe('parseUofXml', () => {
+  it('reads a settlement rollback for each exact market line', () => {
+    const xml = '<rollback_bet_settlement event_id="match:4101" product="1" timestamp="1797790801000">'
+      + '<market id="186"/><market id="202" specifiers="set=2"/></rollback_bet_settlement>';
+
+    expect(detectMessageType(xml)).toBe('rollback_bet_settlement');
+    expect(parseUofXml(xml)).toEqual({
+      productId: 1,
+      eventId: 'match:4101',
+      timestamp: 1797790801000,
+      markets: [{ id: 186 }, { id: 202, specifiers: 'set=2' }],
+    });
+  });
+
+  it('rejects the entire settlement rollback if a market line has no ID', () => {
+    const xml = '<rollback_bet_settlement event_id="match:4101" product="1" timestamp="1797790801000">'
+      + '<market id="186"/><market specifiers="set=2"/></rollback_bet_settlement>';
+
+    expect(parseUofXml(xml)).toBeNull();
+  });
+
   it('parses an odds_change', () => {
     const parsed = parseUofXml(ODDS_CHANGE_XML) as OddsChangeEvent;
 

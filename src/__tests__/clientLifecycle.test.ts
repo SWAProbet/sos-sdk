@@ -119,6 +119,8 @@ describe('SwaUofClient lifecycle', () => {
     const seen: string[] = [];
     client.on('oddsChange', () => seen.push('oddsChange'));
     client.on('betSettlement', () => seen.push('betSettlement'));
+    const feed: EventEmitter = client;
+    feed.on('rollbackBetSettlement', () => seen.push('rollbackBetSettlement'));
     client.on('betStop', () => seen.push('betStop'));
     client.on('alive', () => seen.push('alive'));
     client.on('fixtureChange', () => seen.push('fixtureChange'));
@@ -130,6 +132,9 @@ describe('SwaUofClient lifecycle', () => {
     });
     consumer.emit('message', {
       xml: '<bet_settlement product="1" event_id="sr:match:1" timestamp="1"><outcomes/></bet_settlement>',
+    });
+    consumer.emit('message', {
+      xml: '<rollback_bet_settlement product="1" event_id="sr:match:1" timestamp="1"><market id="186"/></rollback_bet_settlement>',
     });
     consumer.emit('message', {
       xml: '<bet_stop product="1" event_id="sr:match:1" timestamp="1"><groups>all</groups></bet_stop>',
@@ -148,6 +153,7 @@ describe('SwaUofClient lifecycle', () => {
     expect(seen).toEqual([
       'oddsChange',
       'betSettlement',
+      'rollbackBetSettlement',
       'betStop',
       'alive',
       'fixtureChange',

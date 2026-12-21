@@ -2,6 +2,7 @@ import { XMLParser } from 'fast-xml-parser';
 import {
   OddsChangeEvent,
   BetSettlementEvent,
+  RollbackBetSettlementEvent,
   BetStopEvent,
   AliveEvent,
   FixtureChangeEvent,
@@ -31,6 +32,7 @@ const xmlParser = new XMLParser({
 export type ParsedUofMessage =
   | OddsChangeEvent
   | BetSettlementEvent
+  | RollbackBetSettlementEvent
   | BetStopEvent
   | AliveEvent
   | FixtureChangeEvent
@@ -42,6 +44,7 @@ export function parseUofXml(xml: string): ParsedUofMessage | null {
 
   if (parsed.odds_change) return parseOddsChange(parsed.odds_change);
   if (parsed.bet_settlement) return parseBetSettlement(parsed.bet_settlement);
+  if (parsed.rollback_bet_settlement) return parseRollbackBetSettlement(parsed.rollback_bet_settlement);
   if (parsed.bet_stop) return parseBetStop(parsed.bet_stop);
   if (parsed.fixture_change) return parseFixtureChange(parsed.fixture_change);
   if (parsed.snapshot_complete) return parseSnapshotComplete(parsed.snapshot_complete);
@@ -139,6 +142,25 @@ function parseBetSettlement(bs: any): BetSettlementEvent {
   };
 }
 
+function parseRollbackBetSettlement(rollback: Record<string, unknown>): RollbackBetSettlementEvent | null {
+  const { '@_product': productId, '@_event_id': eventId, '@_timestamp': timestamp, market } = rollback;
+  if (!isPositiveInteger(productId) || typeof eventId !== 'string' || eventId.trim() === ''
+    || !isPositiveInteger(timestamp) || !Array.isArray(market) || market.length === 0) return null;
+
+  const markets: RollbackBetSettlementEvent['markets'] = [];
+  for (const line of market) {
+    if (!line || typeof line !== 'object') return null;
+    const { '@_id': id, '@_specifiers': specifiers } = line;
+    if (!isPositiveInteger(id) || (specifiers !== undefined && typeof specifiers !== 'string')) return null;
+    markets.push(specifiers ? { id, specifiers } : { id });
+  }
+  return { productId, eventId, timestamp, markets };
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 function parseBetStop(stop: any): BetStopEvent {
   return {
     productId: Number(stop['@_product']),
@@ -200,6 +222,7 @@ function parseBetCancel(bc: any): BetCancelEvent {
 export function detectMessageType(xml: string): string | null {
   if (xml.includes('<odds_change')) return 'odds_change';
   if (xml.includes('<bet_settlement')) return 'bet_settlement';
+  if (xml.includes('<rollback_bet_settlement')) return 'rollback_bet_settlement';
   if (xml.includes('<bet_stop')) return 'bet_stop';
   if (xml.includes('<fixture_change')) return 'fixture_change';
   if (xml.includes('<snapshot_complete')) return 'snapshot_complete';

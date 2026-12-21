@@ -15,6 +15,7 @@ import {
   SwaUofEventMap,
   OddsChangeEvent,
   BetSettlementEvent,
+  RollbackBetSettlementEvent,
   BetStopEvent,
   AliveEvent,
   FixtureChangeEvent,
@@ -157,7 +158,7 @@ export class SwaUofClient extends EventEmitter {
   }
 
   /**
-   * Ask the server to republish the settlements, bet stops and bet cancels for
+   * Ask the server to republish settlements, rollbacks, bet stops and bet cancels for
    * one event.
    */
   async recoverStatefulMessages(eventId: string): Promise<RecoveryRequestAccepted> {
@@ -222,6 +223,9 @@ export class SwaUofClient extends EventEmitter {
           break;
         case 'bet_settlement':
           this.emit('betSettlement', parsed as BetSettlementEvent);
+          break;
+        case 'rollback_bet_settlement':
+          this.emit('rollbackBetSettlement', parsed as RollbackBetSettlementEvent);
           break;
         case 'bet_stop':
           this.emit('betStop', parsed as BetStopEvent);
